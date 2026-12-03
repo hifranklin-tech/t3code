@@ -147,14 +147,16 @@ const make = Effect.gen(function* () {
       Effect.provideService(Path.Path, path),
     );
 
-  // Starting empty only delays names until two people write again; it must not stop the server.
+  // An unreadable file starts empty rather than stopping the server, and is never overwritten.
+  const saved = yield* provideFiles(
+    readJsonFile(threadSendersPath, decodeThreadSendersFile, {}),
+  ).pipe(
+    Effect.tapError((error) => Effect.logWarning(error.message, error.cause)),
+    Effect.option,
+  );
+  const canSave = saved._tag === "Some";
   const threadSenders = new Map<string, ThreadSenders>(
-    Object.entries(
-      yield* provideFiles(readJsonFile(threadSendersPath, decodeThreadSendersFile, {})).pipe(
-        Effect.tapError((error) => Effect.logWarning(error.message, error.cause)),
-        Effect.orElseSucceed(() => ({})),
-      ),
-    ),
+    Object.entries(saved._tag === "Some" ? saved.value : {}),
   );
 
   const senderName = Effect.fn("SenderNames.senderName")(function* (sessionId: AuthSessionId) {
@@ -176,6 +178,7 @@ const make = Effect.gen(function* () {
   let unsaved = false;
   const persistThreadSenders = Effect.fn("SenderNames.persistThreadSenders")(
     function* () {
+      if (!canSave) return;
       yield* provideFiles(
         writeFileStringAtomically({ filePath: threadSendersPath, contents: toJson(threadSenders) }),
       );

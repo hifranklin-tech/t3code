@@ -174,6 +174,28 @@ it.layer(NodeServices.layer)((it) => {
       }),
   );
 
+  it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32" || process.getuid?.() === 0)(
+    "leaves an unreadable senders file as it was",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const baseDir = yield* fs.makeTempDirectoryScoped({
+          prefix: "t3-sender-names-unreadable-",
+        });
+        const saved = '{"thread-old":["Ann","Bea"]}';
+        yield* Effect.gen(function* () {
+          const { stateDir } = yield* ServerConfig.ServerConfig;
+          const file = `${stateDir}/thread-senders.json`;
+          yield* fs.makeDirectory(stateDir, { recursive: true });
+          yield* fs.writeFileString(file, saved);
+          yield* fs.chmod(file, 0o000);
+          yield* send(ANN, message("Hi")).pipe(Effect.provide(layer(baseDir)));
+          yield* fs.chmod(file, 0o600);
+          assert.strictEqual(yield* fs.readFileString(file), saved);
+        }).pipe(Effect.provide(ServerConfig.layerTest(process.cwd(), baseDir)));
+      }),
+  );
+
   it.effect("records the sender of a message whose dispatch failed, since it may be saved", () =>
     Effect.gen(function* () {
       const baseDir = yield* (yield* FileSystem.FileSystem).makeTempDirectoryScoped({
