@@ -36,19 +36,17 @@ describe("nameMessage", () => {
     });
   });
 
-  it.each([
-    ["this sender's", "Bea:\n\nShip Friday?"],
-    ["another sender's", "Ann:\n\nShip Friday?"],
-  ])("replaces %s name already on the text with the sender's", (_case, text) => {
-    expect(nameMessage({ senders: ["Ann"], sender: "Bea", text }).text).toBe(
-      "Bea:\n\nShip Friday?",
-    );
+  it("does not repeat the sender's own name already on the text", () => {
+    expect(
+      nameMessage({ senders: ["Ann"], sender: "Bea", text: "Bea:\n\nShip Friday?" }).text,
+    ).toBe("Bea:\n\nShip Friday?");
   });
 
-  it("sends a command under another sender's name as the bare command", () => {
-    expect(nameMessage({ senders: ["Ann"], sender: "Bea", text: "Ann:\n\n/compact" }).text).toBe(
-      "/compact",
-    );
+  it.each([
+    ["a message", "Ann:\n\nShip Friday?"],
+    ["a command", "Ann:\n\n/compact"],
+  ])("keeps another sender's name in %s under the sender's name", (_case, text) => {
+    expect(nameMessage({ senders: ["Ann"], sender: "Bea", text }).text).toBe(`Bea:\n\n${text}`);
   });
 
   it("names text that addresses a sender without the blank line of a name", () => {
