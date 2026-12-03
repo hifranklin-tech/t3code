@@ -45,6 +45,12 @@ describe("nameMessage", () => {
     );
   });
 
+  it("sends a command under another sender's name as the bare command", () => {
+    expect(nameMessage({ senders: ["Ann"], sender: "Bea", text: "Ann:\n\n/compact" }).text).toBe(
+      "/compact",
+    );
+  });
+
   it("names text that addresses a sender without the blank line of a name", () => {
     expect(nameMessage({ senders: ["Ann"], sender: "Bea", text: "Ann:\nPlease review" }).text).toBe(
       "Bea:\n\nAnn:\nPlease review",

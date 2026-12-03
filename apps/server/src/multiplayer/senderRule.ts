@@ -31,7 +31,7 @@ export function nameMessage(input: {
   const named = senders.find((known) => input.text.startsWith(`${known}:\n\n`));
   const body = named === undefined ? input.text : input.text.slice(`${named}:\n\n`.length);
   const keepsText = LEADING_COMMAND.test(body) || isAttachmentOnlyBootstrapPrompt(body);
-  return { senders, text: keepsText ? input.text : `${input.sender}:\n\n${body}` };
+  return { senders, text: keepsText ? body : `${input.sender}:\n\n${body}` };
 }
 
 /** A name must fit on one line so the prefix stays one line. */
