@@ -3,7 +3,6 @@ import {
   type AuthClientSession,
   AuthSessionId,
   type OrchestrationV2Command,
-  type OrchestrationV2ThreadLaunchInput,
   type ThreadId,
 } from "@t3tools/contracts";
 import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
@@ -18,12 +17,18 @@ import * as Semaphore from "effect/Semaphore";
 
 import * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";
 import * as ServerConfig from "../config.ts";
+import * as ThreadMessageIntake from "../orchestration-v2/ThreadMessageIntake.ts";
 import { isValidSenderName, nameMessage, type ThreadSenders } from "./senderRule.ts";
 
 export class SenderNamesError extends Schema.TaggedError<SenderNamesError>()("SenderNamesError", {
   message: Schema.String,
   cause: Schema.optional(Schema.Defect()),
 }) {}
+
+interface LaunchWithMessage {
+  readonly threadId?: ThreadId | undefined;
+  readonly initialMessage?: { readonly text: string } | undefined;
+}
 
 /**
  * Names the messages people send into shared threads. Holds a per-thread lock from naming
@@ -37,11 +42,16 @@ export class SenderNames extends Context.Service<
       sessionId: AuthSessionId,
       dispatch: (command: OrchestrationV2Command) => Effect.Effect<A, E, R>,
     ) => Effect.Effect<A, E, R>;
-    readonly launchNamed: <A, E, R>(
-      input: OrchestrationV2ThreadLaunchInput,
+    readonly launchNamed: <I extends LaunchWithMessage, A, E, R>(
+      input: I,
       sessionId: AuthSessionId,
-      launch: (input: OrchestrationV2ThreadLaunchInput) => Effect.Effect<A, E, R>,
+      launch: (input: I) => Effect.Effect<A, E, R>,
     ) => Effect.Effect<A, E, R>;
+    /** Drop-in replacements for ThreadMessageIntake's sends, so ws.ts swaps two call names. */
+    readonly forSession: (sessionId: AuthSessionId) => {
+      readonly dispatchAsSender: typeof ThreadMessageIntake.dispatchCommand;
+      readonly launchAsSender: typeof ThreadMessageIntake.launchThread;
+    };
   }
 >()("t3/multiplayer/SenderNames") {}
 
@@ -193,30 +203,41 @@ const make = Effect.gen(function* () {
       }),
     );
 
+  const dispatchNamed = Effect.fn("SenderNames.dispatchNamed")(function* <A, E, R>(
+    command: OrchestrationV2Command,
+    sessionId: AuthSessionId,
+    dispatch: (command: OrchestrationV2Command) => Effect.Effect<A, E, R>,
+  ) {
+    if (command.type !== "message.dispatch" || command.guestMessageId !== undefined) {
+      return yield* dispatch(command);
+    }
+    return yield* sendNamed(command.threadId, sessionId, command.text, (text) =>
+      dispatch({ ...command, text }),
+    );
+  });
+  const launchNamed = Effect.fn("SenderNames.launchNamed")(function* <
+    I extends LaunchWithMessage,
+    A,
+    E,
+    R,
+  >(input: I, sessionId: AuthSessionId, launch: (input: I) => Effect.Effect<A, E, R>) {
+    const message = input.initialMessage;
+    // Clients send the thread id; a launch without one starts a thread no one else has written in.
+    if (message === undefined || input.threadId === undefined) return yield* launch(input);
+    return yield* sendNamed(input.threadId, sessionId, message.text, (text) =>
+      launch({ ...input, initialMessage: { ...message, text } }),
+    );
+  });
+
   return SenderNames.of({
-    dispatchNamed: Effect.fn("SenderNames.dispatchNamed")(function* <A, E, R>(
-      command: OrchestrationV2Command,
-      sessionId: AuthSessionId,
-      dispatch: (command: OrchestrationV2Command) => Effect.Effect<A, E, R>,
-    ) {
-      if (command.type !== "message.dispatch" || command.guestMessageId !== undefined) {
-        return yield* dispatch(command);
-      }
-      return yield* sendNamed(command.threadId, sessionId, command.text, (text) =>
-        dispatch({ ...command, text }),
-      );
-    }),
-    launchNamed: Effect.fn("SenderNames.launchNamed")(function* <A, E, R>(
-      input: OrchestrationV2ThreadLaunchInput,
-      sessionId: AuthSessionId,
-      launch: (input: OrchestrationV2ThreadLaunchInput) => Effect.Effect<A, E, R>,
-    ) {
-      const message = input.initialMessage;
-      // Clients send the thread id; a launch without one starts a thread no one else has written in.
-      if (message === undefined || input.threadId === undefined) return yield* launch(input);
-      return yield* sendNamed(input.threadId, sessionId, message.text, (text) =>
-        launch({ ...input, initialMessage: { ...message, text } }),
-      );
+    dispatchNamed,
+    launchNamed,
+    forSession: (sessionId) => ({
+      dispatchAsSender: (command, sender) =>
+        dispatchNamed(command, sessionId, (named) =>
+          ThreadMessageIntake.dispatchCommand(named, sender),
+        ),
+      launchAsSender: (input) => launchNamed(input, sessionId, ThreadMessageIntake.launchThread),
     }),
   });
 });
