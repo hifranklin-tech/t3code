@@ -45,6 +45,15 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, NetService.layer, 
           baseDir,
         ]).pipe(Effect.flip);
         assert.instanceOf(refused, CliError.UserError);
+        const trailing = yield* runCli([
+          "names",
+          "rename",
+          sessionId,
+          "Bea\n",
+          "--base-dir",
+          baseDir,
+        ]).pipe(Effect.flip);
+        assert.instanceOf(trailing, CliError.UserError);
 
         yield* runCli(["names", "rename", sessionId, " Bea ", "--base-dir", baseDir]);
         yield* runCli(["names", "list", "--base-dir", baseDir]);

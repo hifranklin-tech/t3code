@@ -43,7 +43,7 @@ const renameCommand = Command.make("rename", {
   Command.withHandler(
     Effect.fn("cli.names.rename")(function* (flags) {
       const name = flags.name.trim();
-      if (!isValidSenderName(name)) {
+      if (!isValidSenderName(flags.name)) {
         return yield* new CliError.UserError({
           cause: flags.name,
           userMessage: "A name must be one line of text.",
