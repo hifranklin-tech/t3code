@@ -30,8 +30,9 @@ export function nameMessage(input: {
   if (senders.length < 2) return { senders, text: input.text };
   const ownName = `${input.sender}:\n\n`;
   const body = input.text.startsWith(ownName) ? input.text.slice(ownName.length) : input.text;
-  const keepsText = LEADING_COMMAND.test(body) || isAttachmentOnlyBootstrapPrompt(body);
-  return { senders, text: keepsText ? body : `${input.sender}:\n\n${body}` };
+  // Checked on the text as sent: RPC authorization judged that text, so naming must not turn it into a command.
+  const keepsText = LEADING_COMMAND.test(input.text) || isAttachmentOnlyBootstrapPrompt(input.text);
+  return { senders, text: keepsText ? input.text : `${input.sender}:\n\n${body}` };
 }
 
 /** A name must fit on one line so the prefix stays one line. */

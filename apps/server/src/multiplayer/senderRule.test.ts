@@ -42,6 +42,12 @@ describe("nameMessage", () => {
     ).toBe("Bea:\n\nShip Friday?");
   });
 
+  it("never turns the sender's own name before a command into the bare command", () => {
+    expect(nameMessage({ senders: ["Ann"], sender: "Bea", text: "Bea:\n\n/logout" }).text).toBe(
+      "Bea:\n\n/logout",
+    );
+  });
+
   it.each([
     ["a message", "Ann:\n\nShip Friday?"],
     ["a command", "Ann:\n\n/compact"],
