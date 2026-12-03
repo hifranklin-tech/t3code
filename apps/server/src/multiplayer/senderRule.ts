@@ -15,7 +15,8 @@ const LINE_BREAK = /[\n\v\f\r\u0085\u2028\u2029]/u;
 
 /**
  * Names a message once a second sender has written in the thread: `Name:`, a blank line, then the text.
- * Commands, `$skill` mentions, attachment-only prompts and already-named text keep their text but still record the sender.
+ * Commands, `$skill` mentions and attachment-only prompts keep their text but still record the sender.
+ * A known sender's name already on the text is replaced, so the name always comes from the session.
  */
 export function nameMessage(input: {
   readonly senders: ThreadSenders;
@@ -25,12 +26,12 @@ export function nameMessage(input: {
   const senders = input.senders.includes(input.sender)
     ? input.senders
     : [...input.senders, input.sender];
-  const keepsText =
-    senders.length < 2 ||
-    LEADING_COMMAND.test(input.text) ||
-    isAttachmentOnlyBootstrapPrompt(input.text) ||
-    senders.some((known) => input.text.startsWith(`${known}:\n\n`));
-  return { senders, text: keepsText ? input.text : `${input.sender}:\n\n${input.text}` };
+  if (senders.length < 2) return { senders, text: input.text };
+  // A recalled or copied message keeps its old name; the sending session's name replaces it.
+  const named = senders.find((known) => input.text.startsWith(`${known}:\n\n`));
+  const body = named === undefined ? input.text : input.text.slice(`${named}:\n\n`.length);
+  const keepsText = LEADING_COMMAND.test(body) || isAttachmentOnlyBootstrapPrompt(body);
+  return { senders, text: keepsText ? input.text : `${input.sender}:\n\n${body}` };
 }
 
 /** A name must fit on one line so the prefix stays one line. */

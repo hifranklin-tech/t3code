@@ -29,13 +29,20 @@ describe("nameMessage", () => {
     ["a skill mention", "$deploy staging"],
     ["an attachment-only prompt", ATTACHMENT_ONLY_BOOTSTRAP_PROMPT],
     ["an ultrathink attachment-only prompt", `Ultrathink:\n${ATTACHMENT_ONLY_BOOTSTRAP_PROMPT}`],
-    ["text already named for this sender", "Bea:\n\nShip Friday?"],
-    ["text already named for another sender", "Ann:\n\nShip Friday?"],
   ])("keeps %s as sent but still records the sender", (_case, text) => {
     expect(nameMessage({ senders: ["Ann"], sender: "Bea", text })).toEqual({
       senders: ["Ann", "Bea"],
       text,
     });
+  });
+
+  it.each([
+    ["this sender's", "Bea:\n\nShip Friday?"],
+    ["another sender's", "Ann:\n\nShip Friday?"],
+  ])("replaces %s name already on the text with the sender's", (_case, text) => {
+    expect(nameMessage({ senders: ["Ann"], sender: "Bea", text }).text).toBe(
+      "Bea:\n\nShip Friday?",
+    );
   });
 
   it("names text that addresses a sender without the blank line of a name", () => {
