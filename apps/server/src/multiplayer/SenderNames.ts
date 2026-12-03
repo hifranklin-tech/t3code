@@ -188,7 +188,7 @@ const make = Effect.gen(function* () {
     }),
   );
 
-  /** Records the sender only once `send` succeeds, so a refused message names no one. */
+  /** Records the sender however `send` ends: a failed dispatch may still have saved the message. */
   const sendNamed = <A, E, R>(
     threadId: ThreadId,
     sessionId: AuthSessionId,
@@ -200,10 +200,14 @@ const make = Effect.gen(function* () {
       Effect.gen(function* () {
         const known = threadSenders.get(threadId) ?? [];
         const named = nameMessage({ senders: known, sender: yield* senderName(sessionId), text });
-        const result = yield* send(named.text);
-        if (named.senders !== known) threadSenders.set(threadId, named.senders);
-        if (named.senders !== known || unsaved) yield* persistThreadSenders();
-        return result;
+        return yield* send(named.text).pipe(
+          Effect.ensuring(
+            Effect.suspend(() => {
+              if (named.senders !== known) threadSenders.set(threadId, named.senders);
+              return named.senders !== known || unsaved ? persistThreadSenders() : Effect.void;
+            }),
+          ),
+        );
       }),
     );
 

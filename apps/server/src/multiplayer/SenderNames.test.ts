@@ -174,7 +174,7 @@ it.layer(NodeServices.layer)((it) => {
       }),
   );
 
-  it.effect("records no sender for a message the server refused", () =>
+  it.effect("records the sender of a message whose dispatch failed, since it may be saved", () =>
     Effect.gen(function* () {
       const baseDir = yield* (yield* FileSystem.FileSystem).makeTempDirectoryScoped({
         prefix: "t3-sender-names-refused-",
@@ -186,7 +186,7 @@ it.layer(NodeServices.layer)((it) => {
           .dispatchNamed(message("First", { threadId }), BEA, () => Effect.fail("refused"))
           .pipe(Effect.flip);
         assert.strictEqual(refused, "refused");
-        assert.strictEqual(yield* send(ANN, message("Hello", { threadId })), "Hello");
+        assert.strictEqual(yield* send(ANN, message("Hello", { threadId })), "Ann's Mac:\n\nHello");
       }).pipe(Effect.provide(layer(baseDir)));
     }),
   );
