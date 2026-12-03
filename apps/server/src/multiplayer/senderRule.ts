@@ -29,7 +29,7 @@ export function nameMessage(input: {
     senders.length < 2 ||
     LEADING_COMMAND.test(input.text) ||
     isAttachmentOnlyBootstrapPrompt(input.text) ||
-    senders.some((known) => input.text.startsWith(`${known}:\n`));
+    senders.some((known) => input.text.startsWith(`${known}:\n\n`));
   return { senders, text: keepsText ? input.text : `${input.sender}:\n\n${input.text}` };
 }
 

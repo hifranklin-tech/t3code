@@ -38,6 +38,12 @@ describe("nameMessage", () => {
     });
   });
 
+  it("names text that addresses a sender without the blank line of a name", () => {
+    expect(nameMessage({ senders: ["Ann"], sender: "Bea", text: "Ann:\nPlease review" }).text).toBe(
+      "Bea:\n\nAnn:\nPlease review",
+    );
+  });
+
   it("names text that only starts with a currency amount", () => {
     expect(nameMessage({ senders: ["Ann"], sender: "Bea", text: "$5 is fine" }).text).toBe(
       "Bea:\n\n$5 is fine",
