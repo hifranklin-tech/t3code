@@ -12,6 +12,7 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
+import * as Record from "effect/Record";
 import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 
@@ -108,10 +109,7 @@ export const readNames = Effect.fn("SenderNames.readNames")(function* (stateDir:
     decodeSenderNamesFile,
     {},
   );
-  return new Map(Object.entries(names) as Array<[AuthSessionId, string]>) as ReadonlyMap<
-    AuthSessionId,
-    string
-  >;
+  return new Map(Record.toEntries(names));
 });
 
 export const writeName = Effect.fn("SenderNames.writeName")(function* (
