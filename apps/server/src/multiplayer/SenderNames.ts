@@ -172,14 +172,20 @@ const make = Effect.gen(function* () {
     );
   });
 
+  // Set while the file is behind memory, so a failed save is retried on the next send.
+  let unsaved = false;
   const persistThreadSenders = Effect.fn("SenderNames.persistThreadSenders")(
     function* () {
       yield* provideFiles(
         writeFileStringAtomically({ filePath: threadSendersPath, contents: toJson(threadSenders) }),
       );
+      unsaved = false;
     },
     threadSendersWrites.withPermit,
-    Effect.catch((cause) => Effect.logWarning(`Could not save ${threadSendersPath}.`, cause)),
+    Effect.catch((cause) => {
+      unsaved = true;
+      return Effect.logWarning(`Could not save ${threadSendersPath}.`, cause);
+    }),
   );
 
   /** Records the sender only once `send` succeeds, so a refused message names no one. */
@@ -195,10 +201,8 @@ const make = Effect.gen(function* () {
         const known = threadSenders.get(threadId) ?? [];
         const named = nameMessage({ senders: known, sender: yield* senderName(sessionId), text });
         const result = yield* send(named.text);
-        if (named.senders !== known) {
-          threadSenders.set(threadId, named.senders);
-          yield* persistThreadSenders();
-        }
+        if (named.senders !== known) threadSenders.set(threadId, named.senders);
+        if (named.senders !== known || unsaved) yield* persistThreadSenders();
         return result;
       }),
     );
