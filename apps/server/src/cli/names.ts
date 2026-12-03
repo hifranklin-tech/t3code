@@ -77,7 +77,7 @@ const listCommand = Command.make("list", { ...authLocationFlags }).pipe(
               : `${sessions
                   .map(
                     (session) =>
-                      `${session.sessionId}  ${sessionSenderName(names, session)}${
+                      `${session.sessionId}  ${sessionSenderName(names, session.sessionId, session.client)}${
                         names.has(session.sessionId) ? "" : " (session label)"
                       }`,
                   )

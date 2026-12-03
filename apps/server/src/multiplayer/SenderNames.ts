@@ -1,4 +1,5 @@
 import {
+  type AuthClientMetadata,
   type AuthClientSession,
   AuthSessionId,
   type OrchestrationV2Command,
@@ -80,11 +81,12 @@ const readJsonFile = <A>(
  */
 export const sessionSenderName = (
   names: ReadonlyMap<AuthSessionId, string>,
-  session: Pick<AuthClientSession, "sessionId" | "client"> | undefined,
+  sessionId: AuthSessionId,
+  client: AuthClientMetadata | undefined,
 ): string => {
-  const renamed = session === undefined ? undefined : names.get(session.sessionId);
+  const renamed = names.get(sessionId);
   if (renamed !== undefined && isValidSenderName(renamed)) return renamed;
-  const label = EnvironmentAuth.clientSessionLabel(session?.client);
+  const label = EnvironmentAuth.clientSessionLabel(client);
   return isValidSenderName(label) ? label : EnvironmentAuth.clientSessionLabel(undefined);
 };
 
@@ -155,10 +157,8 @@ const make = Effect.gen(function* () {
       .pipe(Effect.orElseSucceed((): ReadonlyArray<AuthClientSession> => []));
     return sessionSenderName(
       names,
-      sessions.find((session) => session.sessionId === sessionId) ?? {
-        sessionId,
-        client: undefined,
-      },
+      sessionId,
+      sessions.find((session) => session.sessionId === sessionId)?.client,
     );
   });
 
