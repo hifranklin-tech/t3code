@@ -22,9 +22,14 @@ import * as ThreadMessageIntake from "../orchestration-v2/ThreadMessageIntake.ts
 import { isValidSenderName, nameMessage, type ThreadSenders } from "./senderRule.ts";
 
 export class SenderNamesError extends Schema.TaggedError<SenderNamesError>()("SenderNamesError", {
-  message: Schema.String,
-  cause: Schema.optional(Schema.Defect()),
-}) {}
+  operation: Schema.Literals(["read", "write"]),
+  path: Schema.String,
+  cause: Schema.Defect(),
+}) {
+  override get message(): string {
+    return `Could not ${this.operation} ${this.path}.`;
+  }
+}
 
 interface LaunchWithMessage {
   readonly threadId?: ThreadId | undefined;
@@ -81,9 +86,7 @@ const readJsonFile = <A>(
       () => Effect.undefined,
     ),
     Effect.flatMap((text) => (text === undefined ? Effect.succeed(empty) : decode(text))),
-    Effect.mapError(
-      (cause) => new SenderNamesError({ message: `Could not read ${filePath}.`, cause }),
-    ),
+    Effect.mapError((cause) => new SenderNamesError({ operation: "read", path: filePath, cause })),
   );
 
 /**
@@ -120,14 +123,9 @@ export const writeName = Effect.fn("SenderNames.writeName")(function* (
   const path = yield* Path.Path;
   const names = new Map(yield* readNames(stateDir));
   names.set(sessionId, name);
-  yield* writeFileStringAtomically({
-    filePath: path.join(stateDir, SENDER_NAMES_FILE),
-    contents: toJson(names),
-  }).pipe(
-    Effect.mapError(
-      (cause) =>
-        new SenderNamesError({ message: `Could not save the name for ${sessionId}.`, cause }),
-    ),
+  const filePath = path.join(stateDir, SENDER_NAMES_FILE);
+  yield* writeFileStringAtomically({ filePath, contents: toJson(names) }).pipe(
+    Effect.mapError((cause) => new SenderNamesError({ operation: "write", path: filePath, cause })),
   );
 });
 
