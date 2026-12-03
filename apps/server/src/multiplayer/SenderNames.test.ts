@@ -20,6 +20,7 @@ import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as PlatformError from "effect/PlatformError";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 
 import * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";
 import * as ServerConfig from "../config.ts";
@@ -149,25 +150,28 @@ it.layer(NodeServices.layer)((it) => {
       }),
   );
 
-  it.effect("saves the thread's senders on a later send after a failed save", () =>
-    Effect.gen(function* () {
-      const fs = yield* FileSystem.FileSystem;
-      const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-sender-names-retry-" });
-      const threadId = ThreadId.make("thread-retry");
-      yield* Effect.gen(function* () {
-        const { stateDir } = yield* ServerConfig.ServerConfig;
-        yield* fs.chmod(stateDir, 0o500);
-        yield* send(ANN, message("A", { threadId }));
-        yield* send(BEA, message("B", { threadId }));
-        yield* fs.chmod(stateDir, 0o700);
-        yield* send(ANN, message("C", { threadId }));
-      }).pipe(Effect.provide(layer(baseDir)));
+  // Root ignores directory permissions, so the save never fails there.
+  it.effect.skipIf(HostProcess.Platform.defaultValue() === "win32" || process.getuid?.() === 0)(
+    "saves the thread's senders on a later send after a failed save",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-sender-names-retry-" });
+        const threadId = ThreadId.make("thread-retry");
+        yield* Effect.gen(function* () {
+          const { stateDir } = yield* ServerConfig.ServerConfig;
+          yield* fs.chmod(stateDir, 0o500);
+          yield* send(ANN, message("A", { threadId }));
+          yield* send(BEA, message("B", { threadId }));
+          yield* fs.chmod(stateDir, 0o700);
+          yield* send(ANN, message("C", { threadId }));
+        }).pipe(Effect.provide(layer(baseDir)));
 
-      assert.strictEqual(
-        yield* send(BEA, message("D", { threadId })).pipe(Effect.provide(layer(baseDir))),
-        "Bea's Phone:\n\nD",
-      );
-    }),
+        assert.strictEqual(
+          yield* send(BEA, message("D", { threadId })).pipe(Effect.provide(layer(baseDir))),
+          "Bea's Phone:\n\nD",
+        );
+      }),
   );
 
   it.effect("records no sender for a message the server refused", () =>
