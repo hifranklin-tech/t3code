@@ -9,6 +9,7 @@ import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
+import { vi } from "vite-plus/test";
 
 import {
   ForkDiffConflictError,
@@ -364,8 +365,7 @@ describe("ForkReleasesLive", () => {
       ].join("\n"),
     );
     NodeFS.chmodSync(NodePath.join(stub.dir, "gh"), 0o755);
-    const path = process.env.PATH;
-    process.env.PATH = `${stub.dir}${NodePath.delimiter}${path ?? ""}`;
+    vi.stubEnv("PATH", `${stub.dir}${NodePath.delimiter}${process.env.PATH ?? ""}`);
     return Effect.gen(function* () {
       const releases = yield* ForkReleases;
       yield* releases.remove(draft);
@@ -382,7 +382,7 @@ describe("ForkReleasesLive", () => {
       Effect.provide(ForkReleasesLive.pipe(Layer.provideMerge(NodeServices.layer))),
       Effect.ensuring(
         Effect.sync(() => {
-          process.env.PATH = path;
+          vi.unstubAllEnvs();
           stub[Symbol.dispose]();
         }),
       ),
