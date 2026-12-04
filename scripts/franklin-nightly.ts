@@ -4,9 +4,14 @@
 
 import * as NodeCrypto from "node:crypto";
 
+import * as NodeRuntime from "@effect/platform-node/NodeRuntime";
+import * as NodeServices from "@effect/platform-node/NodeServices";
+import * as Config from "effect/Config";
+import * as Console from "effect/Console";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
+import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
@@ -145,7 +150,11 @@ interface ProcessResult {
 const runProcess = Effect.fn("franklin_nightly.runProcess")(function* (
   command: string,
   args: ReadonlyArray<string>,
-  options: { readonly cwd?: string; readonly env?: Record<string, string> } = {},
+  options: {
+    readonly cwd?: string;
+    readonly env?: Record<string, string>;
+    readonly extendEnv?: boolean;
+  } = {},
 ) {
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
   const child = yield* spawner.spawn(ChildProcess.make(command, args, options));
@@ -350,21 +359,190 @@ export const publish = Effect.fn("franklin_nightly.publish")(function* (input: {
   }
 });
 
-const prepareCommand = Command.make("prepare", {
-  upstream: Flag.String("upstream").pipe(
-    Flag.withDefault("https://github.com/pingdotgg/t3code.git"),
-  ),
-  githubOutput: Flag.Boolean("github-output"),
+const ReleaseView = Schema.fromJsonString(Schema.Struct({ isDraft: Schema.Boolean }));
+const ReleaseAssets = Schema.fromJsonString(
+  Schema.Struct({ assets: Schema.Array(Schema.Struct({ name: Schema.String })) }),
+);
+const ReleaseList = Schema.fromJsonString(
+  Schema.Array(Schema.Struct({ tagName: Schema.String, isDraft: Schema.Boolean })),
+);
+
+/** `gh` resolves the repository from GH_REPO, else from the checkout's remote. */
+const ForkReleasesLive = Layer.effect(
+  ForkReleases,
+  Effect.gen(function* () {
+    const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+    const repository = yield* Config.option(Config.NonEmptyString("GITHUB_REPOSITORY"));
+    const env = Option.match(repository, {
+      onNone: () => ({}),
+      onSome: (repo): Record<string, string> => ({ GH_REPO: repo }),
+    });
+    const ghResult = (operation: string, tag: string | undefined, args: ReadonlyArray<string>) =>
+      runProcess("gh", args, { env, extendEnv: true }).pipe(
+        Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+        Effect.mapError((cause) => new ForkReleasesError({ operation, tag, cause })),
+      );
+    const gh = Effect.fn("franklin_nightly.gh")(function* (
+      operation: string,
+      tag: string | undefined,
+      args: ReadonlyArray<string>,
+    ) {
+      const result = yield* ghResult(operation, tag, args);
+      if (result.exitCode !== 0) {
+        return yield* new ForkReleasesError({ operation, tag, cause: result.stderr });
+      }
+      return result.stdout;
+    });
+    const decode =
+      <A>(schema: Schema.Codec<A, string>, operation: string, tag?: string) =>
+      (text: string) =>
+        Schema.decodeEffect(schema)(text).pipe(
+          Effect.mapError((cause) => new ForkReleasesError({ operation, tag, cause })),
+        );
+
+    return ForkReleases.of({
+      state: Effect.fn("franklin_nightly.ForkReleases.state")(function* (version) {
+        const tag = `v${version}`;
+        const view = yield* ghResult("state", tag, ["release", "view", tag, "--json", "isDraft"]);
+        if (view.exitCode === 0) {
+          const { isDraft } = yield* decode(ReleaseView, "state", tag)(view.stdout);
+          return isDraft ? "draft" : "published";
+        }
+        if (!/release not found/i.test(view.stderr)) {
+          return yield* new ForkReleasesError({ operation: "state", tag, cause: view.stderr });
+        }
+        const ref = yield* ghResult("state", tag, [
+          "api",
+          `repos/{owner}/{repo}/git/ref/tags/${tag}`,
+          "--silent",
+        ]);
+        if (ref.exitCode === 0) return "bare-tag";
+        if (/HTTP 404/.test(ref.stderr)) return "absent";
+        return yield* new ForkReleasesError({ operation: "state", tag, cause: ref.stderr });
+      }),
+      create: Effect.fn("franklin_nightly.ForkReleases.create")(function* (release) {
+        const tag = `v${release.version}`;
+        yield* gh("create", tag, [
+          "release",
+          "create",
+          tag,
+          "--draft",
+          "--target",
+          release.targetSha,
+          "--title",
+          release.title,
+          "--notes",
+          release.notes,
+        ]);
+        yield* gh("upload", tag, ["release", "upload", tag, ...release.assets]);
+        const { assets } = yield* gh("verify", tag, [
+          "release",
+          "view",
+          tag,
+          "--json",
+          "assets",
+        ]).pipe(Effect.flatMap(decode(ReleaseAssets, "verify", tag)));
+        const uploaded = new Set(assets.map((asset) => asset.name));
+        const missing = release.assets
+          .map((asset) => asset.split(/[\\/]/).at(-1) ?? asset)
+          .filter((name) => !uploaded.has(name));
+        if (missing.length > 0) {
+          return yield* new ForkReleasesError({ operation: "verify", tag, cause: missing });
+        }
+        yield* gh("publish", tag, ["release", "edit", tag, "--draft=false", "--latest"]);
+      }),
+      list: gh("list", undefined, [
+        "release",
+        "list",
+        "--json",
+        "tagName,isDraft",
+        "--limit",
+        "1000",
+      ]).pipe(
+        Effect.flatMap(decode(ReleaseList, "list")),
+        Effect.map((releases) =>
+          releases.map((release) => ({ tag: release.tagName, draft: release.isDraft })),
+        ),
+      ),
+      remove: Effect.fn("franklin_nightly.ForkReleases.remove")(function* (tag) {
+        yield* gh("remove", tag, ["release", "delete", tag, "--yes", "--cleanup-tag"]);
+      }),
+    });
+  }),
+);
+
+const writePreparedOutput = Effect.fn("franklin_nightly.writePreparedOutput")(function* (
+  prepared: Prepared,
+  githubOutput: boolean,
+) {
+  const entries = [
+    ["build", String(prepared.build)],
+    ["version", prepared.version],
+    ...(prepared.build
+      ? [
+          ["upstream_sha", prepared.upstreamSha],
+          ["fork_sha", prepared.forkSha],
+        ]
+      : []),
+  ];
+  const serialized = entries.map(([key, value]) => `${key}=${value}\n`).join("");
+  if (!githubOutput) {
+    yield* Console.log(serialized.trimEnd());
+    return;
+  }
+  const fs = yield* FileSystem.FileSystem;
+  const outputPath = yield* Config.NonEmptyString("GITHUB_OUTPUT");
+  yield* fs.writeFileString(outputPath, serialized, { flag: "a" });
 });
 
-const publishCommand = Command.make("publish", {
-  version: Flag.String("version"),
-  archive: Flag.String("archive"),
-  upstreamSha: Flag.String("upstream-sha"),
-  forkSha: Flag.String("fork-sha"),
-  keep: Flag.Int("keep").pipe(Flag.withDefault(14)),
-});
+const prepareCommand = Command.make(
+  "prepare",
+  {
+    upstream: Flag.String("upstream").pipe(
+      Flag.withDescription("Upstream repository whose newest nightly tag is built."),
+      Flag.withDefault("https://github.com/pingdotgg/t3code.git"),
+    ),
+    githubOutput: Flag.Boolean("github-output").pipe(
+      Flag.withDescription("Write build, version, upstream_sha, and fork_sha to GITHUB_OUTPUT."),
+    ),
+  },
+  ({ upstream, githubOutput }) =>
+    prepare({ repoDir: process.cwd(), upstreamUrl: upstream }).pipe(
+      Effect.flatMap((prepared) => writePreparedOutput(prepared, githubOutput)),
+    ),
+).pipe(
+  Command.withDescription("Leave upstream's newest nightly plus the fork's diff checked out."),
+);
+
+const publishCommand = Command.make(
+  "publish",
+  {
+    version: Flag.String("version").pipe(
+      Flag.withDescription("Version to release, without the v."),
+    ),
+    archive: Flag.String("archive").pipe(Flag.withDescription("The linux-x64 CLI archive.")),
+    upstreamSha: Flag.String("upstream-sha").pipe(
+      Flag.withDescription("Upstream nightly commit the build started from."),
+    ),
+    forkSha: Flag.String("fork-sha").pipe(
+      Flag.withDescription("Fork main commit whose diff was applied; the release tag points here."),
+    ),
+    keep: Flag.Int("keep").pipe(
+      Flag.withDescription("Published fork nightlies to keep."),
+      Flag.withDefault(14),
+    ),
+  },
+  ({ version, archive, upstreamSha, forkSha, keep }) =>
+    publish({ version, archivePath: archive, upstreamSha, forkSha, keep }),
+).pipe(Command.withDescription("Publish the CLI archive as the fork release and prune old ones."));
 
 export const franklinNightlyCommand = Command.make("franklin-nightly").pipe(
   Command.withSubcommands([prepareCommand, publishCommand]),
 );
+
+if (import.meta.main) {
+  Command.run(franklinNightlyCommand, { version: "0.0.0" }).pipe(
+    Effect.provide(ForkReleasesLive.pipe(Layer.provideMerge(NodeServices.layer))),
+    NodeRuntime.runMain,
+  );
+}
