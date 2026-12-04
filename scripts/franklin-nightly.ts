@@ -71,7 +71,7 @@ export class GitCommandError extends Schema.TaggedError<GitCommandError>()("GitC
   cause: Schema.optional(Schema.Defect()),
 }) {
   override get message(): string {
-    return `git ${this.operation} failed${this.exitCode === undefined ? "" : ` with exit code ${this.exitCode}`}.`;
+    return `${this.operation} failed${this.exitCode === undefined ? "" : ` with exit code ${this.exitCode}`}.`;
   }
 }
 
@@ -172,7 +172,7 @@ const runProcess = Effect.fn("franklin_nightly.runProcess")(function* (
 
 const gitResult = (repoDir: string, args: ReadonlyArray<string>) =>
   runProcess("git", args, { cwd: repoDir }).pipe(
-    Effect.mapError((cause) => new GitCommandError({ operation: args[0] ?? "", cause })),
+    Effect.mapError((cause) => new GitCommandError({ operation: `git ${args[0] ?? ""}`, cause })),
   );
 
 const git = Effect.fn("franklin_nightly.git")(function* (
@@ -182,7 +182,7 @@ const git = Effect.fn("franklin_nightly.git")(function* (
   const result = yield* gitResult(repoDir, args);
   if (result.exitCode !== 0) {
     return yield* new GitCommandError({
-      operation: args[0] ?? "",
+      operation: `git ${args[0] ?? ""}`,
       exitCode: result.exitCode,
       cause: result.stderr,
     });
@@ -222,13 +222,13 @@ const applyForkDiff = Effect.fn("franklin_nightly.applyForkDiff")(function* (inp
   const base = yield* git(repoDir, ["merge-base", UPSTREAM_MAIN_REF, forkSha]);
   const tempDir = yield* fs
     .makeTempDirectoryScoped()
-    .pipe(Effect.mapError((cause) => new GitCommandError({ operation: "diff", cause })));
+    .pipe(Effect.mapError((cause) => new GitCommandError({ operation: "fork patch", cause })));
   const patchPath = path.join(tempDir, "fork.patch");
   yield* git(repoDir, ["diff", "--binary", "--full-index", `--output=${patchPath}`, base, forkSha]);
   yield* git(repoDir, ["checkout", "--quiet", "--detach", input.upstreamSha]);
   const patch = yield* fs
     .readFileString(patchPath)
-    .pipe(Effect.mapError((cause) => new GitCommandError({ operation: "diff", cause })));
+    .pipe(Effect.mapError((cause) => new GitCommandError({ operation: "fork patch", cause })));
   if (patch.length === 0) return;
   const applied = yield* gitResult(repoDir, ["apply", "--3way", "--index", patchPath]);
   if (applied.exitCode === 0) return;
