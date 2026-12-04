@@ -13,6 +13,7 @@ import * as NodePath from "node:path";
 import {
   ForkDiffConflictError,
   ForkReleases,
+  ForkReleasesLive,
   type ForkReleaseState,
   type ForkReleaseSummary,
   ForkTagWithoutReleaseError,
@@ -342,5 +343,49 @@ describe("publish", () => {
       assert.equal(error._tag, "CliArchiveMissingError");
       assert.equal(calls.created.length, 0);
     }).pipe(Effect.provide(layer));
+  });
+});
+
+describe("ForkReleasesLive", () => {
+  it.effect("removes a draft without --cleanup-tag, since drafts have no tag yet", () => {
+    const stub = makeDir("franklin-nightly-gh-");
+    const draft = "v0.1.1-nightly.20261202.1";
+    stub.write(
+      "gh",
+      [
+        "#!/bin/sh",
+        'echo "$*" >> "$(dirname "$0")/calls"',
+        'if [ "$1 $2" = "release view" ]; then',
+        `  if [ "$3" = "${draft}" ]; then echo '{"isDraft":true}'; else echo '{"isDraft":false}'; fi`,
+        "  exit 0",
+        "fi",
+        `case "$*" in "release delete ${draft} "*--cleanup-tag*) echo "HTTP 422" >&2; exit 1;; esac`,
+        "",
+      ].join("\n"),
+    );
+    NodeFS.chmodSync(NodePath.join(stub.dir, "gh"), 0o755);
+    const path = process.env.PATH;
+    process.env.PATH = `${stub.dir}${NodePath.delimiter}${path ?? ""}`;
+    return Effect.gen(function* () {
+      const releases = yield* ForkReleases;
+      yield* releases.remove(draft);
+      yield* releases.remove(`v${N}`);
+      const deletes = stub
+        .read("calls")
+        .split("\n")
+        .filter((call) => call.startsWith("release delete"));
+      assert.deepStrictEqual(deletes, [
+        `release delete ${draft} --yes`,
+        `release delete v${N} --yes --cleanup-tag`,
+      ]);
+    }).pipe(
+      Effect.provide(ForkReleasesLive.pipe(Layer.provideMerge(NodeServices.layer))),
+      Effect.ensuring(
+        Effect.sync(() => {
+          process.env.PATH = path;
+          stub[Symbol.dispose]();
+        }),
+      ),
+    );
   });
 });

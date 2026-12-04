@@ -374,7 +374,7 @@ const ReleaseList = Schema.fromJsonString(
 );
 
 /** `gh` resolves the repository from GH_REPO, else from the checkout's remote. */
-const ForkReleasesLive = Layer.effect(
+export const ForkReleasesLive = Layer.effect(
   ForkReleases,
   Effect.gen(function* () {
     const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
