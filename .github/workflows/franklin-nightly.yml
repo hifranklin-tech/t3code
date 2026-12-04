@@ -24,9 +24,11 @@ jobs:
     env:
       GH_TOKEN: ${{ github.token }}
     steps:
+      # Pinned so a dispatch from another branch still releases fork main.
       - name: Checkout fork main
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
+          ref: main
           fetch-depth: 0
           sparse-checkout: |
             /*
