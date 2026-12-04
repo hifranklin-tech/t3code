@@ -519,6 +519,7 @@ const prepareCommand = Command.make(
     ),
     githubOutput: Flag.Boolean("github-output").pipe(
       Flag.withDescription("Write build, version, upstream_sha, and fork_sha to GITHUB_OUTPUT."),
+      Flag.withDefault(false),
     ),
   },
   ({ upstream, githubOutput }) =>
