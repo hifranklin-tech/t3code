@@ -65,11 +65,14 @@ export class ForkDiffConflictError extends Schema.TaggedError<ForkDiffConflictEr
   }
 }
 
-export class GitCommandError extends Schema.TaggedError<GitCommandError>()("GitCommandError", {
-  operation: Schema.String,
-  exitCode: Schema.optional(Schema.Number),
-  cause: Schema.optional(Schema.Defect()),
-}) {
+export class CommandFailedError extends Schema.TaggedError<CommandFailedError>()(
+  "CommandFailedError",
+  {
+    operation: Schema.String,
+    exitCode: Schema.optional(Schema.Number),
+    cause: Schema.optional(Schema.Defect()),
+  },
+) {
   override get message(): string {
     return `${this.operation} failed${this.exitCode === undefined ? "" : ` with exit code ${this.exitCode}`}.`;
   }
@@ -172,7 +175,9 @@ const runProcess = Effect.fn("franklin_nightly.runProcess")(function* (
 
 const gitResult = (repoDir: string, args: ReadonlyArray<string>) =>
   runProcess("git", args, { cwd: repoDir }).pipe(
-    Effect.mapError((cause) => new GitCommandError({ operation: `git ${args[0] ?? ""}`, cause })),
+    Effect.mapError(
+      (cause) => new CommandFailedError({ operation: `git ${args[0] ?? ""}`, cause }),
+    ),
   );
 
 const git = Effect.fn("franklin_nightly.git")(function* (
@@ -181,7 +186,7 @@ const git = Effect.fn("franklin_nightly.git")(function* (
 ) {
   const result = yield* gitResult(repoDir, args);
   if (result.exitCode !== 0) {
-    return yield* new GitCommandError({
+    return yield* new CommandFailedError({
       operation: `git ${args[0] ?? ""}`,
       exitCode: result.exitCode,
       cause: result.stderr,
@@ -222,13 +227,13 @@ const applyForkDiff = Effect.fn("franklin_nightly.applyForkDiff")(function* (inp
   const base = yield* git(repoDir, ["merge-base", UPSTREAM_MAIN_REF, forkSha]);
   const tempDir = yield* fs
     .makeTempDirectoryScoped()
-    .pipe(Effect.mapError((cause) => new GitCommandError({ operation: "fork patch", cause })));
+    .pipe(Effect.mapError((cause) => new CommandFailedError({ operation: "fork patch", cause })));
   const patchPath = path.join(tempDir, "fork.patch");
   yield* git(repoDir, ["diff", "--binary", "--full-index", `--output=${patchPath}`, base, forkSha]);
   yield* git(repoDir, ["checkout", "--quiet", "--detach", input.upstreamSha]);
   const patch = yield* fs
     .readFileString(patchPath)
-    .pipe(Effect.mapError((cause) => new GitCommandError({ operation: "fork patch", cause })));
+    .pipe(Effect.mapError((cause) => new CommandFailedError({ operation: "fork patch", cause })));
   if (patch.length === 0) return;
   const applied = yield* gitResult(repoDir, ["apply", "--3way", "--index", patchPath]);
   if (applied.exitCode === 0) return;
@@ -252,7 +257,7 @@ export const prepare = Effect.fn("franklin_nightly.prepare")(function* (input: {
   | NoUpstreamNightlyError
   | ForkTagWithoutReleaseError
   | ForkDiffConflictError
-  | GitCommandError
+  | CommandFailedError
   | ForkReleasesError,
   ForkReleases | ChildProcessSpawner.ChildProcessSpawner | FileSystem.FileSystem | Path.Path
 > {
@@ -299,10 +304,10 @@ const extractExecutable = Effect.fn("franklin_nightly.extractExecutable")(functi
 ) {
   const path = yield* Path.Path;
   const extracted = yield* runProcess("tar", ["-xzf", archivePath, "-C", targetDir]).pipe(
-    Effect.mapError((cause) => new GitCommandError({ operation: "tar", cause })),
+    Effect.mapError((cause) => new CommandFailedError({ operation: "tar", cause })),
   );
   if (extracted.exitCode !== 0) {
-    return yield* new GitCommandError({
+    return yield* new CommandFailedError({
       operation: "tar",
       exitCode: extracted.exitCode,
       cause: extracted.stderr,
@@ -319,7 +324,7 @@ export const publish = Effect.fn("franklin_nightly.publish")(function* (input: {
   readonly keep: number;
 }): Effect.fn.Return<
   void,
-  CliArchiveMissingError | GitCommandError | ForkReleasesError,
+  CliArchiveMissingError | CommandFailedError | ForkReleasesError,
   ForkReleases | ChildProcessSpawner.ChildProcessSpawner | FileSystem.FileSystem | Path.Path
 > {
   const releases = yield* ForkReleases;
@@ -331,7 +336,7 @@ export const publish = Effect.fn("franklin_nightly.publish")(function* (input: {
   }
   yield* Effect.scoped(
     Effect.gen(function* () {
-      const fail = (cause: unknown) => new GitCommandError({ operation: "checksum", cause });
+      const fail = (cause: unknown) => new CommandFailedError({ operation: "checksum", cause });
       const workDir = yield* fs.makeTempDirectoryScoped().pipe(Effect.mapError(fail));
       const extractDir = path.join(workDir, "extract");
       yield* fs.makeDirectory(extractDir).pipe(Effect.mapError(fail));
