@@ -128,14 +128,15 @@ export function newestNightly(tags: ReadonlyArray<string>): Option.Option<string
   return Option.fromUndefinedOr(versions.toSorted(compareSemverVersions).at(-1));
 }
 
-/** Every draft, and the published nightlies past the newest `keep`. */
+/** Every nightly draft, and the published nightlies past the newest `keep`. Other releases stay. */
 export function releasesToPrune(
   releases: ReadonlyArray<ForkReleaseSummary>,
   keep: number,
 ): ReadonlyArray<string> {
-  const drafts = releases.filter((release) => release.draft).map((release) => release.tag);
-  const published = releases
-    .filter((release) => !release.draft && nightlyVersionOf(release.tag) !== undefined)
+  const nightlies = releases.filter((release) => nightlyVersionOf(release.tag) !== undefined);
+  const drafts = nightlies.filter((release) => release.draft).map((release) => release.tag);
+  const published = nightlies
+    .filter((release) => !release.draft)
     .map((release) => release.tag)
     .toSorted((left, right) => compareSemverVersions(right.slice(1), left.slice(1)));
   return [...drafts, ...published.slice(keep)];

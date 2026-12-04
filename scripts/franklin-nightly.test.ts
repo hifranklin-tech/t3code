@@ -149,9 +149,11 @@ describe("newestNightly", () => {
 });
 
 describe("releasesToPrune", () => {
-  it("drops every draft and the published nightlies past the newest keep", () => {
+  it("drops nightly drafts and the published nightlies past the newest keep, nothing else", () => {
     const releases: ReadonlyArray<ForkReleaseSummary> = [
       { tag: "v0.1.2-nightly.20261203.1", draft: false },
+      { tag: "v1.0.0", draft: true },
+      { tag: "preview-123", draft: true },
       { tag: "v0.1.2-nightly.20261204.10", draft: false },
       { tag: "v0.1.2-nightly.20261204.9", draft: false },
       { tag: "v0.1.2-nightly.20261205.1", draft: true },
