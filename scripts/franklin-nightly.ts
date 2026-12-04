@@ -465,8 +465,22 @@ const ForkReleasesLive = Layer.effect(
           releases.map((release) => ({ tag: release.tagName, draft: release.isDraft })),
         ),
       ),
+      // A draft has no git tag yet, and `--cleanup-tag` fails when the tag is missing.
       remove: Effect.fn("franklin_nightly.ForkReleases.remove")(function* (tag) {
-        yield* gh("remove", tag, ["release", "delete", tag, "--yes", "--cleanup-tag"]);
+        const { isDraft } = yield* gh("remove", tag, [
+          "release",
+          "view",
+          tag,
+          "--json",
+          "isDraft",
+        ]).pipe(Effect.flatMap(decode(ReleaseView, "remove", tag)));
+        yield* gh("remove", tag, [
+          "release",
+          "delete",
+          tag,
+          "--yes",
+          ...(isDraft ? [] : ["--cleanup-tag"]),
+        ]);
       }),
     });
   }),
