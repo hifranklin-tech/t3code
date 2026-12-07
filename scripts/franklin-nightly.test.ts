@@ -20,6 +20,7 @@ import {
   ForkTagWithoutReleaseError,
   newestNightly,
   prepare,
+  prune,
   publish,
   releasesToPrune,
 } from "./franklin-nightly.ts";
@@ -342,6 +343,23 @@ describe("publish", () => {
         }),
       );
       assert.equal(error._tag, "CliArchiveMissingError");
+      assert.equal(calls.created.length, 0);
+    }).pipe(Effect.provide(layer));
+  });
+});
+
+describe("prune", () => {
+  it.effect("removes what releasesToPrune selects without publishing anything", () => {
+    const { calls, layer } = fakeReleases({
+      releases: [
+        { tag: `v${N}`, draft: false },
+        { tag: "v0.1.2-nightly.20261203.1", draft: false },
+        { tag: "v0.1.1-nightly.20261202.1", draft: false },
+      ],
+    });
+    return Effect.gen(function* () {
+      yield* prune(2);
+      assert.deepStrictEqual(calls.removed, ["v0.1.1-nightly.20261202.1"]);
       assert.equal(calls.created.length, 0);
     }).pipe(Effect.provide(layer));
   });

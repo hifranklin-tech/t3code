@@ -45,6 +45,11 @@ jobs:
         id: prepare
         run: node scripts/franklin-nightly.ts prepare --github-output
 
+      # A night that skips an already published version still prunes, retrying a failed prune.
+      - name: Prune
+        if: steps.prepare.outputs.build == 'false'
+        run: node scripts/franklin-nightly.ts prune --keep 14
+
       # Steps below run on upstream N's tree, so its own setup and build scripts apply.
       - name: Setup build dependencies
         if: steps.prepare.outputs.build == 'true'

@@ -297,6 +297,16 @@ const sha256File = Effect.fn("franklin_nightly.sha256File")(function* (filePath:
   return hash.digest("hex");
 });
 
+/** Removes what `releasesToPrune` selects. Also runs on skipped nights, so a failed prune is retried. */
+export const prune = Effect.fn("franklin_nightly.prune")(function* (
+  keep: number,
+): Effect.fn.Return<void, ForkReleasesError, ForkReleases> {
+  const releases = yield* ForkReleases;
+  for (const tag of releasesToPrune(yield* releases.list, keep)) {
+    yield* releases.remove(tag);
+  }
+});
+
 /** build-cli-archive.ts packs the executable as `<archive stem>/t3`. */
 const extractExecutable = Effect.fn("franklin_nightly.extractExecutable")(function* (
   archivePath: string,
@@ -360,9 +370,7 @@ export const publish = Effect.fn("franklin_nightly.publish")(function* (input: {
       });
     }),
   );
-  for (const tag of releasesToPrune(yield* releases.list, input.keep)) {
-    yield* releases.remove(tag);
-  }
+  yield* prune(input.keep);
 });
 
 const ReleaseView = Schema.fromJsonString(Schema.Struct({ isDraft: Schema.Boolean }));
@@ -535,6 +543,11 @@ const prepareCommand = Command.make(
   Command.withDescription("Leave upstream's newest nightly plus the fork's diff checked out."),
 );
 
+const keepFlag = Flag.Int("keep").pipe(
+  Flag.withDescription("Published fork nightlies to keep."),
+  Flag.withDefault(14),
+);
+
 const publishCommand = Command.make(
   "publish",
   {
@@ -548,17 +561,18 @@ const publishCommand = Command.make(
     forkSha: Flag.String("fork-sha").pipe(
       Flag.withDescription("Fork main commit whose diff was applied; the release tag points here."),
     ),
-    keep: Flag.Int("keep").pipe(
-      Flag.withDescription("Published fork nightlies to keep."),
-      Flag.withDefault(14),
-    ),
+    keep: keepFlag,
   },
   ({ version, archive, upstreamSha, forkSha, keep }) =>
     publish({ version, archivePath: archive, upstreamSha, forkSha, keep }),
 ).pipe(Command.withDescription("Publish the CLI archive as the fork release and prune old ones."));
 
+const pruneCommand = Command.make("prune", { keep: keepFlag }, ({ keep }) => prune(keep)).pipe(
+  Command.withDescription("Remove nightly drafts and the published nightlies past keep."),
+);
+
 export const franklinNightlyCommand = Command.make("franklin-nightly").pipe(
-  Command.withSubcommands([prepareCommand, publishCommand]),
+  Command.withSubcommands([prepareCommand, publishCommand, pruneCommand]),
 );
 
 if (import.meta.main) {
