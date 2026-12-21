@@ -141,6 +141,12 @@ jobs:
         working-directory: apps/server
         run: vp test run src/multiplayer
 
+      # The build only bundles. The fork wraps upstream services, so a method upstream renames
+      # would still bundle and silently stop naming senders.
+      - name: Typecheck the server
+        if: steps.prepare.outputs.build == 'true'
+        run: node_modules/.bin/effect-tsgo tsrs --noEmit -p apps/server/tsconfig.json
+
       - name: Test the nightly script
         if: steps.prepare.outputs.build == 'true'
         working-directory: scripts
