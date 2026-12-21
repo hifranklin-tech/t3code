@@ -1,0 +1,157 @@
+name: Franklin nightly
+
+# Builds the newest upstream nightly with this fork's changes on top and publishes it as a
+# fork release of the same version. See scripts/franklin-nightly.ts.
+on:
+  schedule:
+    - cron: "17 0 * * *"
+  workflow_dispatch:
+
+concurrency:
+  group: franklin-nightly
+  cancel-in-progress: false
+
+permissions: {}
+
+jobs:
+  nightly:
+    name: Build and publish the fork nightly
+    if: github.repository == 'hifranklin-tech/t3code'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      # Pinned so a dispatch from another branch still releases fork main.
+      - name: Checkout fork main
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          ref: main
+          fetch-depth: 0
+          sparse-checkout: |
+            /*
+            !/.repos/
+          sparse-checkout-cone-mode: false
+
+      - name: Setup script dependencies
+        uses: ./.github/actions/setup-ci-deps
+        with:
+          install-args: --filter=@t3tools/scripts...
+
+      # Leaves upstream N plus the fork's net diff in the workspace, or build=false.
+      - name: Prepare
+        id: prepare
+        run: node scripts/franklin-nightly.ts prepare --github-output
+
+      # A night that skips an already published version still prunes, retrying a failed prune.
+      - name: Prune
+        if: steps.prepare.outputs.build == 'false'
+        run: node scripts/franklin-nightly.ts prune --keep 14
+
+      # Steps below run on upstream N's tree, so its own setup and build scripts apply.
+      - name: Setup build dependencies
+        if: steps.prepare.outputs.build == 'true'
+        uses: ./.github/actions/setup-ci-deps
+        with:
+          install-args: --filter=t3... --filter=@t3tools/web... --filter=@t3tools/scripts...
+
+      # Same Clerk and relay ids as upstream's preview builds, read from .env.example.
+      - name: Export public config
+        if: steps.prepare.outputs.build == 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          env_example() { sed -n "s|^T3CODE_$1=||p" .env.example; }
+          {
+            echo "T3CODE_CLERK_PUBLISHABLE_KEY=$(env_example CLERK_PUBLISHABLE_KEY)"
+            echo "T3CODE_CLERK_JWT_TEMPLATE=$(env_example CLERK_JWT_TEMPLATE)"
+            echo "T3CODE_CLERK_CLI_OAUTH_CLIENT_ID=$(env_example CLERK_CLI_OAUTH_CLIENT_ID)"
+            echo "T3CODE_RELAY_URL=$(env_example RELAY_URL)"
+          } >> "$GITHUB_ENV"
+
+      - name: Align package versions to release version
+        if: steps.prepare.outputs.build == 'true'
+        run: node scripts/update-release-package-versions.ts "${{ steps.prepare.outputs.version }}"
+
+      - name: Build server and web client
+        if: steps.prepare.outputs.build == 'true'
+        env:
+          T3CODE_TELEMETRY_CHANNEL: dev
+        run: vp run --filter t3 build
+
+      - name: Apply web client branding
+        if: steps.prepare.outputs.build == 'true'
+        run: node scripts/apply-web-brand-assets.ts nightly apps/server/dist/client
+
+      - name: Setup Rust
+        if: steps.prepare.outputs.build == 'true'
+        uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master
+        with:
+          toolchain: stable
+          targets: x86_64-unknown-linux-gnu
+
+      - name: Build resource monitor
+        if: steps.prepare.outputs.build == 'true'
+        run: cargo build --locked --release --manifest-path native/resource-monitor/Cargo.toml --target x86_64-unknown-linux-gnu
+
+      - name: Stage resource monitor for the CLI archive
+        if: steps.prepare.outputs.build == 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          target_dir="$RUNNER_TEMP/cli-resource-monitor/linux-x64"
+          mkdir -p "$target_dir"
+          cp native/resource-monitor/target/x86_64-unknown-linux-gnu/release/t3-resource-monitor "$target_dir/t3-resource-monitor"
+
+      # A native Linux build embeds the Node.js that setup-ci-deps selected from engines.node.
+      - name: Build CLI single-executable
+        if: steps.prepare.outputs.build == 'true'
+        env:
+          T3CODE_TELEMETRY_CHANNEL: dev
+        run: node apps/server/scripts/cli.ts build-exe --verbose
+
+      - uses: ./.github/actions/setup-apt-mirrors
+        if: steps.prepare.outputs.build == 'true'
+
+      # The Linux archive ships libatomic.so.1 and points t3's RUNPATH at it.
+      - name: Install patchelf
+        if: steps.prepare.outputs.build == 'true'
+        shell: bash
+        run: command -v patchelf || { sudo apt-get update && sudo apt-get install -y patchelf; }
+
+      - name: Build CLI archive
+        if: steps.prepare.outputs.build == 'true'
+        run: >-
+          node scripts/build-cli-archive.ts
+          --platform linux
+          --arch x64
+          --version "${{ steps.prepare.outputs.version }}"
+          --resource-monitor-dir "$RUNNER_TEMP/cli-resource-monitor"
+          --output-dir release-cli
+
+      - name: Smoke-test CLI archive
+        if: steps.prepare.outputs.build == 'true'
+        shell: bash
+        run: node scripts/smoke-cli-archive.ts --archive release-cli/* --expect-version "${{ steps.prepare.outputs.version }}"
+
+      - name: Test multiplayer
+        if: steps.prepare.outputs.build == 'true'
+        working-directory: apps/server
+        run: vp test run src/multiplayer
+
+      - name: Test the nightly script
+        if: steps.prepare.outputs.build == 'true'
+        working-directory: scripts
+        run: vp test run franklin-nightly.test.ts
+
+      - name: Publish
+        if: steps.prepare.outputs.build == 'true'
+        run: >-
+          node scripts/franklin-nightly.ts publish
+          --version "${{ steps.prepare.outputs.version }}"
+          --archive "release-cli/t3-${{ steps.prepare.outputs.version }}-linux-x64.tar.gz"
+          --upstream-sha "${{ steps.prepare.outputs.upstream_sha }}"
+          --fork-sha "${{ steps.prepare.outputs.fork_sha }}"
+          --keep 14
