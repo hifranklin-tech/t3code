@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// @effect-diagnostics nodeBuiltinImport:off - hashes release assets with node:crypto.
+// oxlint-disable effecttsgo/node-builtin-import -- hashes release assets with node:crypto.
 /** Franklin fork nightly: newest upstream nightly + this fork's changes, published as a fork release. */
 
 import * as NodeCrypto from "node:crypto";

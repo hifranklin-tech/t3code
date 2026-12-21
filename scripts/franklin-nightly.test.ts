@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - Builds fixture Git repositories and archives in temporary directories.
+// oxlint-disable effecttsgo/node-builtin-import -- Builds fixture Git repositories and archives in temporary directories.
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, describe, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
