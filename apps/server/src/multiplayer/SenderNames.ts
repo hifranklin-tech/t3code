@@ -2,7 +2,7 @@ import {
   type AuthClientMetadata,
   type AuthClientSession,
   AuthSessionId,
-  type OrchestrationV2Command,
+  type OrchestrationV2ServerCommand,
   type ThreadId,
 } from "@t3tools/contracts";
 import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
@@ -18,7 +18,8 @@ import * as Semaphore from "effect/Semaphore";
 
 import * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";
 import * as ServerConfig from "../config.ts";
-import * as ThreadMessageIntake from "../orchestration-v2/ThreadMessageIntake.ts";
+import * as ThreadLaunchService from "../orchestration-v2/ThreadLaunchService.ts";
+import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import { isValidSenderName, nameMessage, type ThreadSenders } from "./senderRule.ts";
 
 export class SenderNamesError extends Schema.TaggedError<SenderNamesError>()("SenderNamesError", {
@@ -44,20 +45,15 @@ export class SenderNames extends Context.Service<
   SenderNames,
   {
     readonly dispatchNamed: <A, E, R>(
-      command: OrchestrationV2Command,
+      command: OrchestrationV2ServerCommand,
       sessionId: AuthSessionId,
-      dispatch: (command: OrchestrationV2Command) => Effect.Effect<A, E, R>,
+      dispatch: (command: OrchestrationV2ServerCommand) => Effect.Effect<A, E, R>,
     ) => Effect.Effect<A, E, R>;
     readonly launchNamed: <I extends LaunchWithMessage, A, E, R>(
       input: I,
       sessionId: AuthSessionId,
       launch: (input: I) => Effect.Effect<A, E, R>,
     ) => Effect.Effect<A, E, R>;
-    /** Drop-in replacements for ThreadMessageIntake's sends, so ws.ts swaps two call names. */
-    readonly forSession: (sessionId: AuthSessionId) => {
-      readonly dispatchAsSender: typeof ThreadMessageIntake.dispatchCommand;
-      readonly launchAsSender: typeof ThreadMessageIntake.launchThread;
-    };
   }
 >()("t3/multiplayer/SenderNames") {}
 
@@ -211,9 +207,9 @@ const make = Effect.gen(function* () {
     );
 
   const dispatchNamed = Effect.fn("SenderNames.dispatchNamed")(function* <A, E, R>(
-    command: OrchestrationV2Command,
+    command: OrchestrationV2ServerCommand,
     sessionId: AuthSessionId,
-    dispatch: (command: OrchestrationV2Command) => Effect.Effect<A, E, R>,
+    dispatch: (command: OrchestrationV2ServerCommand) => Effect.Effect<A, E, R>,
   ) {
     if (command.type !== "message.dispatch" || command.guestMessageId !== undefined) {
       return yield* dispatch(command);
@@ -236,17 +232,7 @@ const make = Effect.gen(function* () {
     );
   });
 
-  return SenderNames.of({
-    dispatchNamed,
-    launchNamed,
-    forSession: (sessionId) => ({
-      dispatchAsSender: (command, sender) =>
-        dispatchNamed(command, sessionId, (named) =>
-          ThreadMessageIntake.dispatchCommand(named, sender),
-        ),
-      launchAsSender: (input) => launchNamed(input, sessionId, ThreadMessageIntake.launchThread),
-    }),
-  });
+  return SenderNames.of({ dispatchNamed, launchNamed });
 });
 
 export const layer: Layer.Layer<
@@ -254,3 +240,37 @@ export const layer: Layer.Layer<
   never,
   ServerConfig.ServerConfig | EnvironmentAuth.EnvironmentAuth | FileSystem.FileSystem | Path.Path
 > = Layer.effect(SenderNames, make);
+
+/**
+ * Names what one connection's session sends: its thread dispatches and launches go through
+ * SenderNames. ws.ts provides this per connection, so the fork touches two lines there.
+ */
+export const layerConnection = (session: { readonly sessionId: AuthSessionId }) =>
+  Layer.mergeAll(
+    Layer.effect(
+      ThreadManagementService.ThreadManagementService,
+      Effect.gen(function* () {
+        const names = yield* SenderNames;
+        const threads = yield* ThreadManagementService.ThreadManagementService;
+        return ThreadManagementService.ThreadManagementService.of({
+          ...threads,
+          dispatch: Effect.fn("SenderNames.connectionDispatch")((command) =>
+            names.dispatchNamed(command, session.sessionId, threads.dispatch),
+          ),
+        });
+      }),
+    ),
+    Layer.effect(
+      ThreadLaunchService.ThreadLaunchService,
+      Effect.gen(function* () {
+        const names = yield* SenderNames;
+        const launches = yield* ThreadLaunchService.ThreadLaunchService;
+        return ThreadLaunchService.ThreadLaunchService.of({
+          ...launches,
+          launch: Effect.fn("SenderNames.connectionLaunch")((input) =>
+            names.launchNamed(input, session.sessionId, launches.launch),
+          ),
+        });
+      }),
+    ),
+  );
