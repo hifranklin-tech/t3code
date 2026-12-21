@@ -24,6 +24,7 @@ import type { doctorCommand } from "./cli/doctor.ts";
 import type { environmentCommand } from "./cli/environment.ts";
 import type { feedbackCommand } from "./cli/feedback.ts";
 import type { installCommand } from "./cli/install.ts";
+import type { namesCommand } from "./cli/names.ts";
 import type { pairCommand } from "./cli/pair.ts";
 import type { policyCommand } from "./cli/policy.ts";
 import type { projectCommand } from "./cli/project.ts";
@@ -122,6 +123,7 @@ type LoadedCliSubcommand =
   | typeof appCommand
   | typeof pairCommand
   | typeof authCommand
+  | typeof namesCommand
   | typeof environmentCommand
   | typeof mcpCommand
   | typeof browserCommand
@@ -203,6 +205,11 @@ function makeSubcommandEntries(
       name: "auth",
       description: "Manage the local auth control plane for headless deployments.",
       load: () => import("./cli/auth.ts").then((m) => m.authCommand),
+    },
+    {
+      name: "names",
+      description: "Manage the names shown on messages in shared threads.",
+      load: () => import("./cli/names.ts").then((m) => m.namesCommand),
     },
     {
       name: "environment",
