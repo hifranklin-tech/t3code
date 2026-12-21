@@ -1,6 +1,6 @@
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import {
-  type AuthClientSession,
   AuthSessionId,
   CommandId,
   GuestMessageId,
@@ -13,7 +13,6 @@ import {
   ThreadId,
 } from "@t3tools/contracts";
 import { assert, it } from "@effect/vitest";
-import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
@@ -26,32 +25,19 @@ import * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";
 import * as ServerConfig from "../config.ts";
 import * as SenderNames from "./SenderNames.ts";
 
-const ANN = AuthSessionId.make("session-ann");
-const BEA = AuthSessionId.make("session-bea");
 const THREAD = ThreadId.make("thread-shared");
 
-const session = (sessionId: AuthSessionId, label: string): AuthClientSession => ({
-  sessionId,
-  subject: "test",
-  scopes: [],
-  method: "browser-session-cookie",
-  client: { label, deviceType: "desktop" },
-  issuedAt: DateTime.makeUnsafe(0),
-  expiresAt: DateTime.makeUnsafe(0),
-  lastConnectedAt: null,
-  connected: true,
-  current: false,
-});
+const layerAuth = (baseDir: string | { readonly prefix: string }) =>
+  EnvironmentAuth.layerRuntime.pipe(
+    Layer.provideMerge(ServerConfig.layerTest(process.cwd(), baseDir)),
+  );
 
-const layerSessions = Layer.mock(EnvironmentAuth.EnvironmentAuth)({
-  listSessions: () => Effect.succeed([session(ANN, "Ann's Mac"), session(BEA, "Bea's Phone")]),
-});
+const layer = (baseDir: string) => SenderNames.layer.pipe(Layer.provideMerge(layerAuth(baseDir)));
 
-const layer = (baseDir: string) =>
-  SenderNames.layer.pipe(
-    Layer.provideMerge(
-      Layer.mergeAll(ServerConfig.layerTest(process.cwd(), baseDir), layerSessions),
-    ),
+/** A session labelled like a client that paired from a device. */
+const issue = (label: string) =>
+  EnvironmentAuth.EnvironmentAuth.use((auth) => auth.issueSession({ label })).pipe(
+    Effect.map((session) => session.sessionId),
   );
 
 /** Finds no files and refuses writes, without waiting on the disk. */
@@ -103,7 +89,7 @@ const send = (sessionId: AuthSessionId, command: OrchestrationV2Command) =>
     ),
   );
 
-it.layer(NodeServices.layer)((it) => {
+it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))((it) => {
   it.effect(
     "names a thread's messages once a second person writes, with each sender's current name",
     () =>
@@ -112,8 +98,10 @@ it.layer(NodeServices.layer)((it) => {
           prefix: "t3-sender-names-",
         });
 
-        yield* Effect.gen(function* () {
+        const ANN = yield* Effect.gen(function* () {
           const { stateDir } = yield* ServerConfig.ServerConfig;
+          const ANN = yield* issue("Ann's Mac");
+          const BEA = yield* issue("Bea's Phone");
           const launched = yield* SenderNames.SenderNames.use((names) =>
             names.launchNamed(launch("Plan the release"), ANN, (input) =>
               Effect.succeed(input.initialMessage?.text),
@@ -140,6 +128,7 @@ it.layer(NodeServices.layer)((it) => {
             text: "Bea:\n\nTagged v2",
           };
           assert.strictEqual(yield* send(BEA, edit), "Bea:\n\nTagged v2");
+          return ANN;
         }).pipe(Effect.provide(layer(baseDir)));
 
         // A restarted server still knows two people wrote in the thread.
@@ -158,13 +147,16 @@ it.layer(NodeServices.layer)((it) => {
         const fs = yield* FileSystem.FileSystem;
         const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-sender-names-retry-" });
         const threadId = ThreadId.make("thread-retry");
-        yield* Effect.gen(function* () {
+        const BEA = yield* Effect.gen(function* () {
           const { stateDir } = yield* ServerConfig.ServerConfig;
+          const ANN = yield* issue("Ann's Mac");
+          const BEA = yield* issue("Bea's Phone");
           yield* fs.chmod(stateDir, 0o500);
           yield* send(ANN, message("A", { threadId }));
           yield* send(BEA, message("B", { threadId }));
           yield* fs.chmod(stateDir, 0o700);
           yield* send(ANN, message("C", { threadId }));
+          return BEA;
         }).pipe(Effect.provide(layer(baseDir)));
 
         assert.strictEqual(
@@ -189,7 +181,9 @@ it.layer(NodeServices.layer)((it) => {
           yield* fs.makeDirectory(stateDir, { recursive: true });
           yield* fs.writeFileString(file, saved);
           yield* fs.chmod(file, 0o000);
-          yield* send(ANN, message("Hi")).pipe(Effect.provide(layer(baseDir)));
+          yield* Effect.flatMap(issue("Ann's Mac"), (ann) => send(ann, message("Hi"))).pipe(
+            Effect.provide(layer(baseDir)),
+          );
           yield* fs.chmod(file, 0o600);
           assert.strictEqual(yield* fs.readFileString(file), saved);
         }).pipe(Effect.provide(ServerConfig.layerTest(process.cwd(), baseDir)));
@@ -204,6 +198,8 @@ it.layer(NodeServices.layer)((it) => {
       const threadId = ThreadId.make("thread-refused");
       yield* Effect.gen(function* () {
         const names = yield* SenderNames.SenderNames;
+        const ANN = yield* issue("Ann's Mac");
+        const BEA = yield* issue("Bea's Phone");
         const refused = yield* names
           .dispatchNamed(message("First", { threadId }), BEA, () => Effect.fail("refused"))
           .pipe(Effect.flip);
@@ -216,9 +212,11 @@ it.layer(NodeServices.layer)((it) => {
   it.effect("names a second person's message sent while the first person's is dispatching", () =>
     Effect.gen(function* () {
       const names = yield* SenderNames.SenderNames;
+      const ANN = yield* issue("Ann's Mac");
+      const BEA = yield* issue("Bea's Phone");
       const annDispatching = yield* Deferred.make<void>();
       const annAccepted = yield* Deferred.make<void>();
-      // Starting immediately, each send runs until it waits; this file system never makes it wait.
+      // Starting immediately, each send runs until it waits; its file system never makes it wait.
       const ann = yield* names
         .dispatchNamed(message("Plan the release"), ANN, (named) =>
           Deferred.succeed(annDispatching, undefined).pipe(
@@ -239,12 +237,7 @@ it.layer(NodeServices.layer)((it) => {
       Effect.provide(
         SenderNames.layer.pipe(
           Layer.provide(layerReadOnlyFileSystem),
-          Layer.provide(
-            Layer.mergeAll(
-              ServerConfig.layerTest(process.cwd(), { prefix: "t3-sender-names-lock-" }),
-              layerSessions,
-            ),
-          ),
+          Layer.provideMerge(layerAuth({ prefix: "t3-sender-names-lock-" })),
         ),
       ),
     ),
