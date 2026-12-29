@@ -5,13 +5,15 @@ import {
   CommandId,
   GuestMessageId,
   MessageId,
-  type OrchestrationV2Command,
-  type OrchestrationV2ThreadLaunchInput,
   ProjectId,
-  ProviderInstanceId,
   RunId,
   ThreadId,
-} from "@t3tools/contracts";
+} from "@t3tools/contracts/baseSchemas";
+import type {
+  OrchestrationV2Command,
+  OrchestrationV2ThreadLaunchInput,
+} from "@t3tools/contracts/orchestrationV2";
+import { ProviderInstanceId } from "@t3tools/contracts/providerInstance";
 import { assert, it } from "@effect/vitest";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
