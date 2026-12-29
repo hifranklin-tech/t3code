@@ -1,10 +1,6 @@
-import {
-  type AuthClientMetadata,
-  type AuthClientSession,
-  AuthSessionId,
-  type OrchestrationV2ServerCommand,
-  type ThreadId,
-} from "@t3tools/contracts";
+import type { AuthClientMetadata, AuthClientSession } from "@t3tools/contracts/auth";
+import { AuthSessionId, type ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { OrchestrationV2ServerCommand } from "@t3tools/contracts/orchestrationV2";
 import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
 import * as KeyedLock from "@t3tools/shared/KeyedLock";
 import * as Context from "effect/Context";
