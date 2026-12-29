@@ -309,11 +309,12 @@ export const prune = Effect.fn("franklin_nightly.prune")(function* (
   }
 });
 
-/** build-cli-archive.ts packs the executable as `<archive stem>/t3`. */
+/** build-cli-archive.ts packs the executable as `<one top-level directory>/t3`. */
 const extractExecutable = Effect.fn("franklin_nightly.extractExecutable")(function* (
   archivePath: string,
   targetDir: string,
 ) {
+  const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const extracted = yield* runProcess("tar", ["-xzf", archivePath, "-C", targetDir]).pipe(
     Effect.mapError((cause) => new CommandFailedError({ operation: "tar", cause })),
@@ -325,7 +326,13 @@ const extractExecutable = Effect.fn("franklin_nightly.extractExecutable")(functi
       cause: extracted.stderr,
     });
   }
-  return path.join(targetDir, path.basename(archivePath).replace(/\.tar\.gz$/, ""), "t3");
+  const [root] = yield* fs
+    .readDirectory(targetDir)
+    .pipe(Effect.mapError((cause) => new CommandFailedError({ operation: "tar", cause })));
+  if (root === undefined) {
+    return yield* new CommandFailedError({ operation: "tar", cause: "the archive was empty" });
+  }
+  return path.join(targetDir, root, "t3");
 });
 
 export const publish = Effect.fn("franklin_nightly.publish")(function* (input: {

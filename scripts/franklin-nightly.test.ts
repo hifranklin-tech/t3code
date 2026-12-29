@@ -283,10 +283,10 @@ describe("prepare", () => {
 describe("publish", () => {
   it.effect("uploads the archive with its checksums, then prunes to keep", () => {
     const work = makeDir("franklin-nightly-publish-");
-    work.write(`t3-${N}-linux-x64/t3`, "#!/bin/sh\necho t3\n");
-    work.write(`t3-${N}-linux-x64/lib/libfoo.so`, "lib");
+    work.write("t3-linux-x64/t3", "#!/bin/sh\necho t3\n");
+    work.write("t3-linux-x64/lib/libfoo.so", "lib");
     const archiveName = `t3-${N}-linux-x64.tar.gz`;
-    NodeChildProcess.execFileSync("tar", ["-czf", archiveName, `t3-${N}-linux-x64`], {
+    NodeChildProcess.execFileSync("tar", ["-czf", archiveName, "t3-linux-x64"], {
       cwd: work.dir,
     });
     const archivePath = NodePath.join(work.dir, archiveName);
